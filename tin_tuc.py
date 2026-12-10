@@ -1239,6 +1239,12 @@ def xuat_html(con, cfg):
     }
     json_str = json.dumps(du_lieu, ensure_ascii=False).replace("</", "<\\/")
     trang = FILE_TEMPLATE.read_text(encoding="utf-8").replace("/*DU_LIEU*/null", json_str)
+    # Bộ đếm truy cập GoatCounter (không cookie, không lưu thông tin cá nhân): mã site trong config.ini [web] goatcounter
+    ma_dem = cfg.get("web", "goatcounter", fallback="").strip().lower()
+    if re.fullmatch(r"[a-z0-9-]{2,50}", ma_dem):
+        trang = trang.replace("</head>", f'<script data-goatcounter="https://{ma_dem}.goatcounter.com/count" '
+                                         f'async src="https://gc.zgo.at/count.js"></script>
+</head>', 1)
     tam = FILE_HTML.with_suffix(".tmp")
     tam.write_text(trang, encoding="utf-8")
     tam.replace(FILE_HTML)  # ghi xong mới thay, trình duyệt không đọc phải file dở dang
