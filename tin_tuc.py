@@ -517,6 +517,9 @@ def mo_db():
     # người xem đăng ký nhận thông báo qua bot; moc = thời điểm đã gửi thông báo tới
     con.execute("CREATE TABLE IF NOT EXISTS nguoi_dung (chat_id TEXT PRIMARY KEY, ten TEXT, dang_ky TEXT, moc TEXT)")
     con.execute("CREATE TABLE IF NOT EXISTS theo_doi (chat_id TEXT, ma TEXT, PRIMARY KEY (chat_id, ma))")
+    # lần cuối người xem nhắn cho bot (thêm 10/12/2026 cho lệnh /thongke)
+    if "hoat_dong" not in [r[1] for r in con.execute("PRAGMA table_info(nguoi_dung)")]:
+        con.execute("ALTER TABLE nguoi_dung ADD COLUMN hoat_dong TEXT")
     con.execute("CREATE TABLE IF NOT EXISTS cau_hinh (khoa TEXT PRIMARY KEY, gia_tri TEXT)")
     con.execute("""CREATE TABLE IF NOT EXISTS bao_cao (
         link TEXT PRIMARY KEY, ma TEXT, ctck TEXT, ctck_ngan TEXT, tieu_de TEXT, loai TEXT, ngay TEXT,
@@ -1351,6 +1354,20 @@ def danh_muc_cua(con, chat_id):
     return [r[0] for r in con.execute("SELECT ma FROM theo_doi WHERE chat_id=? ORDER BY ma", (chat_id,))]
 
 
+def thong_ke_nguoi_dung(con, bay_gio, so_ngay=14):
+    """Danh sách người dùng bot: ngày đăng ký, lần nhắn gần nhất, danh mục theo dõi."""
+    han = (bay_gio - timedelta(days=so_ngay)).isoformat()
+    ds = con.execute("SELECT * FROM nguoi_dung ORDER BY COALESCE(hoat_dong, dang_ky) DESC").fetchall()
+    moi = sum(1 for r in ds if r["dang_ky"] >= han)
+    co_dm = con.execute("SELECT COUNT(DISTINCT chat_id) FROM theo_doi").fetchone()[0]
+    ngay = lambda x: datetime.fromisoformat(x).astimezone(timezone(timedelta(hours=7))).strftime("%d/%m %H:%M") if x else "chưa ghi"
+    dong = [f"📊 Người dùng bot: {len(ds)} (mới {moi} trong {so_ngay} ngày), {co_dm} người có danh mục", ""]
+    for r in ds:
+        dm = ", ".join(danh_muc_cua(con, r["chat_id"])) or "-"
+        dong.append(f"• {r['ten'] or '(không tên)'} — đăng ký {ngay(r['dang_ky'])}, nhắn gần nhất {ngay(r['hoat_dong'])}\n   ⭐ {dm}")
+    return "\n".join(dong)[:4000]
+
+
 def xu_ly_lenh_bot(con, cfg, tat_ca_ma):
     """Đọc tin nhắn người xem gửi cho bot (getUpdates) và cập nhật danh mục của từng người."""
     offset = int(cau_hinh(con, "bot_offset") or 0)
@@ -1373,8 +1390,13 @@ def xu_ly_lenh_bot(con, cfg, tat_ca_ma):
         ma_nhap = [x.strip().upper() for x in re.split(r"[\s_\-]+", " ".join(tu[1:])) if x.strip()]
         if lenh.startswith("/") is False and tu and all(x.upper() in tat_ca_ma for x in tu):
             lenh, ma_nhap = "/theodoi", [x.upper() for x in tu]   # nhắn thẳng "HPG FPT" cũng được
-        con.execute("INSERT OR IGNORE INTO nguoi_dung VALUES (?, ?, ?, ?)",
+        con.execute("INSERT OR IGNORE INTO nguoi_dung (chat_id, ten, dang_ky, moc) VALUES (?, ?, ?, ?)",
                     (chat_id, chat.get("first_name") or chat.get("username") or "", bay_gio.isoformat(), bay_gio.isoformat()))
+        con.execute("UPDATE nguoi_dung SET hoat_dong=? WHERE chat_id=?", (bay_gio.isoformat(), chat_id))
+        if lenh == "/thongke" and chat_id == cfg.get("telegram", "chat_id", fallback="").strip():
+            # chỉ chủ bot (chat_id trong GitHub Secrets) xem được; không in ra log vì repo công khai
+            nhan_tin(cfg, chat_id, html.escape(thong_ke_nguoi_dung(con, bay_gio)))
+            continue
         if lenh in ("/start", "/theodoi", "/them") and ma_nhap:
             hop_le = [x for x in dict.fromkeys(ma_nhap) if x in tat_ca_ma]
             sai = [x for x in ma_nhap if x not in tat_ca_ma]
